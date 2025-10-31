@@ -42,7 +42,8 @@ export default function RegisterPage() {
     }
 
     try {
-      const { error: signUpError } = await supabase.auth.signUp({
+      // create auth user (supabase will handle password hashing)
+      const { data, error: signUpError } = await supabase.auth.signUp({
         email,
         password,
         options: {
@@ -57,6 +58,49 @@ export default function RegisterPage() {
       })
 
       if (signUpError) throw signUpError
+
+      // If supabase returns a user immediately (not always true for email confirm flows),
+      // create a corresponding record in the users table. If user is null (magic link flow),
+      // skip creating DB row now — callback or a webhook should handle it after confirmation.
+      const authUser = (data as any)?.user
+      if (authUser?.id) {
+        // derive a username (email local part fallback). keep styling/format from your frontend.
+        const baseUsername = `${firstName}${lastName}`.trim().toLowerCase().replace(/\s+/g, "") || email.split("@")[0]
+        let usernameCandidate = baseUsername
+        let created = false
+
+        // attempt insert and retry with suffix if username unique constraint fails
+        for (let attempt = 0; attempt < 3 && !created; attempt++) {
+          const { error: dbError } = await supabase.from("users").insert({
+            auth_id: authUser.id,
+            username: usernameCandidate,
+            email,
+            // your schema requires password_hash; leave empty since Supabase Auth manages the password
+            password_hash: "",
+            role: userType === "hr" ? "hr" : "job_seeker",
+            is_active: true,
+          })
+
+          if (!dbError) {
+            created = true
+            break
+          }
+
+          // if insertion fails due to username conflict, append random suffix and retry
+          // fallback for other DB errors: surface to the user
+          const msg = (dbError as any)?.message || String(dbError)
+          if (msg.toLowerCase().includes("duplicate") || msg.toLowerCase().includes("unique")) {
+            usernameCandidate = `${baseUsername}${Math.floor(Math.random() * 900 + 100)}`
+            continue
+          } else {
+            throw dbError
+          }
+        }
+
+        if (!created) {
+          throw new Error("Could not create user record. Try a different name or contact support.")
+        }
+      }
 
       router.push("/auth/verify-email")
     } catch (error: unknown) {
@@ -102,7 +146,10 @@ export default function RegisterPage() {
                 <div className="flex flex-col gap-4">
                   <div className="grid gap-2">
                     <Label htmlFor="userType">Account Type</Label>
-                    <Select value={userType} onValueChange={(value: "jobseeker" | "hr") => setUserType(value)}>
+                    <Select
+                      value={userType}
+                      onValueChange={(value: "jobseeker" | "hr") => setUserType(value)}
+                    >
                       <SelectTrigger id="userType">
                         <SelectValue placeholder="Select account type" />
                       </SelectTrigger>

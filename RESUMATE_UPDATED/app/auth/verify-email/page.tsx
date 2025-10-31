@@ -1,10 +1,70 @@
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+"use client"
+
+import type React from "react"
+import { useState, useEffect } from "react"
+import { useRouter, useSearchParams } from "next/navigation"
 import Link from "next/link"
+import { createClient } from "@/lib/supabase/client"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 
 export default function VerifyEmailPage() {
+  const searchParams = useSearchParams()
+  const router = useRouter()
+  const emailQuery = searchParams?.get("email") ?? ""
+  const [email, setEmail] = useState<string>(emailQuery)
+  const [isLoading, setIsLoading] = useState(false)
+  const [message, setMessage] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [lastSentAt, setLastSentAt] = useState<number | null>(null)
+
+  useEffect(() => {
+    if (emailQuery) setEmail(emailQuery)
+  }, [emailQuery])
+
+  const handleResend = async (e?: React.FormEvent) => {
+    e?.preventDefault()
+    setError(null)
+    setMessage(null)
+
+    if (!email) {
+      setError("Please provide your email address.")
+      return
+    }
+
+    // simple throttle: 30s between resends
+    if (lastSentAt && Date.now() - lastSentAt < 30_000) {
+      setError("Please wait a moment before resending the email.")
+      return
+    }
+
+    setIsLoading(true)
+    try {
+      const supabase = createClient()
+      const { error: sendError } = await supabase.auth.signInWithOtp({
+        email,
+        options: {
+          emailRedirectTo:
+            process.env.NEXT_PUBLIC_DEV_SUPABASE_REDIRECT_URL || `${window.location.origin}/auth/callback`,
+        },
+      })
+
+      if (sendError) throw sendError
+
+      setMessage("Verification email sent. Check your inbox (and spam folder).")
+      setLastSentAt(Date.now())
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to send verification email.")
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
   return (
     <div className="flex min-h-screen w-full items-center justify-center p-6 md:p-10 bg-gradient-to-br from-blue-50 to-indigo-100">
-      <div className="w-full max-w-sm">
+      <div className="w-full max-w-md">
         <div className="flex flex-col gap-6">
           <div className="flex items-center justify-center mb-4">
             <div className="flex items-center gap-2">
@@ -20,7 +80,7 @@ export default function VerifyEmailPage() {
                     strokeLinecap="round"
                     strokeLinejoin="round"
                     strokeWidth={2}
-                    d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+                    d="M16 12a4 4 0 10-8 0 4 4 0 008 0z M12 14v7"
                   />
                 </svg>
               </div>
@@ -30,46 +90,52 @@ export default function VerifyEmailPage() {
 
           <Card>
             <CardHeader>
-              <CardTitle className="text-2xl">Check Your Email</CardTitle>
-              <CardDescription>We&apos;ve sent you a verification link</CardDescription>
+              <CardTitle className="text-2xl">Verify your email</CardTitle>
+              <CardDescription>
+                We sent a verification link to your email. Please click the link to complete registration.
+              </CardDescription>
             </CardHeader>
+
             <CardContent>
-              <div className="space-y-4">
-                <div className="flex items-center justify-center">
-                  <div className="h-16 w-16 rounded-full bg-blue-100 flex items-center justify-center">
-                    <svg
-                      className="h-8 w-8 text-blue-600"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                      xmlns="http://www.w3.org/2000/svg"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"
-                      />
-                    </svg>
-                  </div>
+              <form onSubmit={handleResend} className="flex flex-col gap-4">
+                <div className="grid gap-2">
+                  <Label htmlFor="verify-email">Email</Label>
+                  <Input
+                    id="verify-email"
+                    type="email"
+                    placeholder="you@example.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                  />
                 </div>
 
-                <p className="text-sm text-muted-foreground text-center">
-                  Please check your email and click the verification link to activate your account. You can close this
-                  page once you&apos;ve verified your email.
-                </p>
+                {message && <p className="text-sm text-green-600">{message}</p>}
+                {error && <p className="text-sm text-red-500">{error}</p>}
 
-                <div className="text-center pt-4">
-                  <Link
-                    href="/auth/login"
-                    className="text-sm text-blue-600 hover:text-blue-700 underline underline-offset-4"
+                <div className="flex flex-col gap-2">
+                  <Button type="submit" className="w-full" disabled={isLoading}>
+                    {isLoading ? "Sending..." : "Resend verification email"}
+                  </Button>
+
+                  <Button
+                    variant="ghost"
+                    onClick={() => router.push("/auth/login")}
+                    className="w-full"
+                    disabled={isLoading}
                   >
-                    Back to sign in
-                  </Link>
+                    Back to Sign In
+                  </Button>
                 </div>
-              </div>
+              </form>
             </CardContent>
           </Card>
+
+          <div className="text-center">
+            <Link href="/support" className="text-sm text-gray-600 hover:text-gray-900 underline underline-offset-4">
+              Contact support
+            </Link>
+          </div>
         </div>
       </div>
     </div>
